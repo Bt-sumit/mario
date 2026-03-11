@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2D PLATFORMER · run & jump</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+        body {
+            background: #1b2f3b;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: 'Courier New', Courier, monospace;
+        }
+        .game-wrapper {
+            background: #3f5c4a;
+            border-radius: 40px;
+            padding: 25px;
+            box-shadow: 0 20px 30px rgba(0,0,0,0.7);
+            border: 4px solid #caa25b;
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            border-radius: 32px;
+            background: linear-gradient(145deg, #9ac7e7, #4f8bbd);
+            box-shadow: inset 0 -6px 8px #174263, 0 18px 18px black;
+            border: 4px solid #dbb570;
+        }
+        .info-panel {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 18px;
+            color: #f5eab0;
+            font-weight: bold;
+            font-size: 1.5rem;
+            text-shadow: 3px 3px 0 #1f4d2b;
+            background: #2f7352;
+            padding: 12px 25px;
+            border-radius: 60px;
+            border: 2px solid #e5b75c;
+        }
+        .score-box {
+            background: #fad17a;
+            padding: 8px 32px;
+            border-radius: 50px;
+            box-shadow: inset 0 -4px 0 #b47d2e, 0 7px 0 #5f451f;
+            color: #1b4721;
+            font-size: 2.2rem;
+            font-weight: bold;
+            letter-spacing: 2px;
+        }
+        button {
+            background: #eec36b;
+            border: none;
+            font-family: 'Courier New', monospace;
+            font-weight: bold;
+            font-size: 1.6rem;
+            padding: 10px 36px;
+            border-radius: 60px;
+            box-shadow: 0 8px 0 #9e691f, 0 8px 15px black;
+            cursor: pointer;
+            color: #1f4721;
+            border: 2px solid #ffea9e;
+            transition: 0.06s linear;
+        }
+        button:active {
+            transform: translateY(8px);
+            box-shadow: 0 0px 0 #9e691f, 0 8px 15px black;
+        }
+        .controls {
+            display: flex;
+            gap: 30px;
+            background: #2a6b4a;
+            padding: 8px 25px;
+            border-radius: 40px;
+            border: 2px solid #ceaa5e;
+            font-size: 1.3rem;
+            color: #ffeaaf;
+        }
+        .game-over {
+            background: #b6492b;
+            color: #ffe680;
+            padding: 5px 25px;
+            border-radius: 40px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+<div class="game-wrapper">
+    <canvas id="gameCanvas" width="1000" height="550"></canvas>
+
+    <div class="info-panel">
+        <div class="controls">
+            <span>← →  |  ␣ jump</span>
+        </div>
+        <div class="score-box" id="scoreDisplay">0</div>
+        <button id="resetBtn">↻ RESTART</button>
+    </div>
+    <div style="display: flex; justify-content: center; margin-top: 15px; gap: 20px;">
+        <div class="game-over" id="livesDisplay">❤️ x 3</div>
+        <div class="game-over" id="levelDisplay">🏁 level 1</div>
+    </div>
+</div>
+
+<script>
+(function() {
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreSpan = document.getElementById('scoreDisplay');
+    const livesSpan = document.getElementById('livesDisplay');
+    const levelSpan = document.getElementById('levelDisplay');
+
+    // ---------- constants ----------
+    const GROUND_LEVEL = 460;           // where floor starts
+    const GRAVITY = 0.5;
+    const JUMP_FORCE = -12;
+    const MOVE_SPEED = 5;
+    
+    // player size
+    const PLAYER_WIDTH = 30;
+    const PLAYER_HEIGHT = 45;
+    
+    // world boundaries
+    const WORLD_WIDTH = 2000;            // total level width
+    const CAMERA_EDGE = 400;              // start scrolling when player reaches this
+    
+    // ---------- game state ----------
+    let gameActive = true;
+    let score = 0;
+    let lives = 3;
+    let level = 1;
+    let cameraX = 0;
+    
+    // player
+    let player = {
+        x: 200,
+        y: GROUND_LEVEL - PLAYER_HEIGHT,
+        vx: 0,
+        vy: 0,
+        width: PLAYER_WIDTH,
+        height: PLAYER_HEIGHT,
+        grounded: false,
+        facing: 1                       // 1 = right, -1 = left
+    };
+    
+    // platforms (ground + floating)
+    let platforms = [
+        // ground (continuous floor from x=0 to WORLD_WIDTH)
+        { x: 0, y: GROUND_LEVEL, w: WORLD_WIDTH, h: 90 },
+        // floating platforms
+        { x: 400, y: 380, w: 120, h: 20 },
+        { x: 700, y: 310, w: 100, h: 20 },
+        { x: 1000, y: 380, w: 140, h: 20 },
+        { x: 1300, y: 280, w: 110, h: 20 },
+        { x: 1650, y: 350, w: 130, h: 20 },
+        { x: 1900, y: 400, w: 100, h: 20 },
+    ];
+    
+    // collectible stars
+    let stars = [
+        { x: 300, y: GROUND_LEVEL - 70, collected: false, radius: 12 },
+        { x: 500, y: 330, collected: false, radius: 12 },
+        { x: 750, y: 260, collected: false, radius: 12 },
+        { x: 950, y: 330, collected: false, radius: 12 },
+        { x: 1150, y: 230, collected: false, radius: 12 },
+        { x: 1400, y: 380, collected: false, radius: 12 },
+        { x: 1550, y: 210, collected: false, radius: 12 },
+        { x: 1750, y: 300, collected: false, radius: 12 },
+        { x: 1950, y: 350, collected: false, radius: 12 },
+    ];
+    
+    // hazards (spikes)
+    let hazards = [
+        { x: 600, y: GROUND_LEVEL - 15, w: 60, h: 15 },
+        { x: 1100, y: GROUND_LEVEL - 15, w: 80, h: 15 },
+        { x: 1700, y: GROUND_LEVEL - 15, w: 70, h: 15 },
+    ];
+    
+    // key states
+    const keys = {
+        left: false,
+        right: false,
+        space: false
+    };
+    
+    // ---------- helper functions ----------
+    function updateUI() {
+        scoreSpan.textContent = score;
+        livesSpan.textContent = `❤️ x ${lives}`;
+        levelSpan.textContent = `🏁 level ${level}`;
+    }
+    
+    // reset entire game
+    function resetGame() {
+        gameActive = true;
+        lives = 3;
+        score = 0;
+        level = 1;
+        
+        player = {
+            x: 200,
+            y: GROUND_LEVEL - PLAYER_HEIGHT,
+            vx: 0,
+            vy: 0,
+            width: PLAYER_WIDTH,
+            height: PLAYER_HEIGHT,
+            grounded: false,
+            facing: 1
+        };
+        
+        // reset stars
+        stars.forEach(s => s.collected = false);
+        cameraX = 0;
+        updateUI();
+    }
+    
+    // collision detection: rect vs rect
+    function rectCollide(r1, r2) {
+        return !(r2.x >= r1.x + r1.w ||
+                 r2.x + r2.w <= r1.x ||
+                 r2.y >= r1.y + r1.h ||
+                 r2.y + r2.h <= r1.y);
+    }
+    
+    // handle platform collisions & physics
+    function applyPhysics() {
+        player.grounded = false;
+        
+        // apply gravity
+        player.vy += GRAVITY;
+        
+        // temp new position
+        let newX = player.x + player.vx;
+        let newY = player.y + player.vy;
+        
+        // horizontal collision
+        let playerRect = { x: newX, y: player.y, w: player.width, h: player.height };
+        let collideX = false;
+        for (let p of platforms) {
+            if (rectCollide(playerRect, { x: p.x, y: p.y, w: p.w, h: p.h })) {
+                collideX = true;
+                break;
+            }
+        }
+        if (!collideX) {
+            player.x = newX;
+        } else {
+            player.vx = 0;  // stop horizontal movement on wall
+        }
+        
+        // vertical collision
+        playerRect = { x: player.x, y: newY, w: player.width, h: player.height };
+        let collideY = false;
+        for (let p of platforms) {
+            if (rectCollide(playerRect, { x: p.x, y: p.y, w: p.w, h: p.h })) {
+                collideY = true;
+                if (player.vy > 0) { // falling down
+                    player.y = p.y - player.height;  // land on platform
+                    player.vy = 0;
+                    player.grounded = true;
+                } else if (player.vy < 0) { // jumping up into ceiling
+                    player.y = p.y + p.h;
+                    player.vy = 0;
+                }
+                break;
+            }
+        }
+        if (!collideY) {
+            player.y = newY;
+        }
+        
+        // keep within world bounds (left/right)
+        player.x = Math.max(10, Math.min(WORLD_WIDTH - player.width - 10, player.x));
+        
+        // check if fell into void (below ground)
+        if (player.y > GROUND_LEVEL + 100) {
+            // respawn
+            lives--;
+            if (lives <= 0) {
+                gameActive = false;
+                lives = 0;
+            } else {
+                // respawn at start
+                player.x = 200;
+                player.y = GROUND_LEVEL - PLAYER_HEIGHT;
+                player.vy = 0;
+                player.vx = 0;
+            }
+            updateUI();
+        }
+    }
+    
+    // collect stars
+    function collectStars() {
+        for (let s of stars) {
+            if (s.collected) continue;
+            
+            const dx = (player.x + player.width/2) - s.x;
+            const dy = (player.y + player.height/2) - s.y;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            
+            if (dist < s.radius + 15) {
+                s.collected = true;
+                score += 10;
+                updateUI();
+            }
+        }
+    }
+    
+    // hazard collision
+    function checkHazards() {
+        let playerRect = { x: player.x, y: player.y, w: player.width, h: player.height };
+        for (let h of hazards) {
+            if (rectCollide(playerRect, { x: h.x, y: h.y, w: h.w, h: h.h })) {
+                // hurt player
+                lives--;
+                if (lives <= 0) {
+                    gameActive = false;
+                    lives = 0;
+                } else {
+                    // respawn at safe spot
+                    player.x = 200;
+                    player.y = GROUND_LEVEL - PLAYER_HEIGHT;
+                    player.vy = 0;
+                    player.vx = 0;
+                }
+                updateUI();
+                break;
+            }
+        }
+    }
+    
+    // update camera based on player
+    function updateCamera() {
+        // target camera at player, but keep within world bounds
+        let targetCam = player.x - canvas.width/2;
+        targetCam = Math.max(0, Math.min(WORLD_WIDTH - canvas.width, targetCam));
+        // smooth follow
+        cameraX += (targetCam - cameraX) * 0.1;
+    }
+    
+    // check level complete (all stars collected)
+    function checkLevelComplete() {
+        if (stars.every(s => s.collected)) {
+            level++;
+            // respawn stars for next level, but keep score
+            stars.forEach(s => s.collected = false);
+            // move player back a bit
+            player.x = 200;
+            player.y = GROUND_LEVEL - PLAYER_HEIGHT;
+            player.vy = 0;
+            // increase difficulty? not needed
+            updateUI();
+        }
+    }
+    
+    // ---------- update ----------
+    function update() {
+        if (!gameActive) return;
+        
+        // movement input
+        player.vx = 0;
+        if (keys.left) player.vx = -MOVE_SPEED;
+        if (keys.right) player.vx = MOVE_SPEED;
+        if (keys.left && keys.right) player.vx = 0;
+        
+        // facing direction
+        if (player.vx !== 0) player.facing = player.vx > 0 ? 1 : -1;
+        
+        // jump
+        if (keys.space && player.grounded) {
+            player.vy = JUMP_FORCE;
+            player.grounded = false;
+        }
+        
+        applyPhysics();
+        collectStars();
+        checkHazards();
+        updateCamera();
+        checkLevelComplete();
+        
+        // check if player fell off world (already handled in physics)
+    }
+    
+    // ---------- drawing (with camera transform) ----------
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        // save context and apply camera transform
+        ctx.save();
+        ctx.translate(-cameraX, 0);
+        
+        // sky gradient
+        const grad = ctx.createLinearGradient(cameraX, 0, cameraX+canvas.width, 0);
+        grad.addColorStop(0, '#b1ddf5');
+        grad.addColorStop(1, '#9ac5e7');
+        ctx.fillStyle = grad;
+        ctx.fillRect(cameraX, 0, canvas.width, canvas.height);
+        
+        // clouds
+        ctx.fillStyle = '#f0f9fc';
+        ctx.globalAlpha = 0.5;
+        for (let i=0; i<5; i++) {
+            let x = cameraX + i*400 + 50;
+            ctx.beginPath();
+            ctx.arc(x, 100, 40, 0, Math.PI*2);
+            ctx.arc(x+50, 80, 35, 0, Math.PI*2);
+            ctx.arc(x-30, 130, 30, 0, Math.PI*2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        
+        // draw platforms
+        for (let p of platforms) {
+            ctx.fillStyle = '#7b5f3a';
+            ctx.fillRect(p.x, p.y, p.w, p.h);
+            // top grass
+            ctx.fillStyle = '#5f8743';
+            ctx.fillRect(p.x, p.y-4, p.w, 8);
+            // edge highlight
+            ctx.strokeStyle = '#b5945a';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(p.x+2, p.y+2, p.w-4, p.h-4);
+        }
+        
+        // draw hazards (spikes)
+        ctx.fillStyle = '#b34e4e';
+        for (let h of hazards) {
+            for (let i=0; i<6; i++) {
+                ctx.beginPath();
+                ctx.moveTo(h.x + i*12, h.y);
+                ctx.lineTo(h.x + i*12 + 8, h.y-15);
+                ctx.lineTo(h.x + i*12 - 8, h.y-15);
+                ctx.fill();
+            }
+        }
+        
+        // draw stars
+        for (let s of stars) {
+            if (s.collected) continue;
+            ctx.save();
+            ctx.shadowColor = '#ffff00';
+            ctx.shadowBlur = 20;
+            ctx.fillStyle = '#f5d742';
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, s.radius, 0, 2*Math.PI);
+            ctx.fill();
+            ctx.restore();
+        }
+        
+        // draw player (character)
+        ctx.save();
+        // shadow
+        ctx.fillStyle = '#2f2f2f60';
+        ctx.beginPath();
+        ctx.ellipse(player.x + player.width/2, player.y + player.height-5, 15, 7, 0, 0, 2*Math.PI);
+        ctx.fill();
+        
+        // body
+        ctx.fillStyle = '#3f97d9';
+        ctx.fillRect(player.x, player.y, player.width, player.height);
+        
+        // head
+        ctx.fillStyle = '#f5cb9f';
+        ctx.beginPath();
+        ctx.arc(player.x + player.width/2, player.y-10, 16, 0, Math.PI*2);
+        ctx.fill();
+        
+        // hat
+        ctx.fillStyle = '#c53a3a';
+        ctx.fillRect(player.x + 5, player.y-30, 20, 12);
+        ctx.fillRect(player.x + 10, player.y-38, 10, 20);
+        
+        // eyes
+        ctx.fillStyle = '#111';
+        if (player.facing === 1) { // right
+            ctx.fillRect(player.x + 18, player.y-16, 4, 6);
+            ctx.fillRect(player.x + 8, player.y-16, 4, 6);
+        } else {
+            ctx.fillRect(player.x + 8, player.y-16, 4, 6);
+            ctx.fillRect(player.x + 18, player.y-16, 4, 6);
+        }
+        
+        // backpack
+        ctx.fillStyle = '#ac7339';
+        ctx.fillRect(player.x-5, player.y+8, 8, 20);
+        
+        ctx.restore();
+        
+        ctx.restore(); // restore after camera transform
+        
+        // HUD drawn in screen space (not affected by camera)
+        ctx.font = 'bold 24px "Courier New"';
+        ctx.fillStyle = '#1f2b1f';
+        ctx.fillText(`score ${score}`, 20, 50);
+        
+        if (!gameActive) {
+            ctx.save();
+            ctx.font = 'bold 64px "Courier New"';
+            ctx.fillStyle = '#fbdb8e';
+            ctx.shadowColor = '#3c1e1e';
+            ctx.shadowBlur = 16;
+            ctx.fillText('GAME OVER', 200, 280);
+            ctx.restore();
+        }
+    }
+    
+    // ---------- event listeners ----------
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft') { keys.left = true; e.preventDefault(); }
+        if (e.key === 'ArrowRight') { keys.right = true; e.preventDefault(); }
+        if (e.key === ' ') { keys.space = true; e.preventDefault(); }
+    });
+    
+    window.addEventListener('keyup', (e) => {
+        if (e.key === 'ArrowLeft') { keys.left = false; e.preventDefault(); }
+        if (e.key === 'ArrowRight') { keys.right = false; e.preventDefault(); }
+        if (e.key === ' ') { keys.space = false; e.preventDefault(); }
+    });
+    
+    document.getElementById('resetBtn').addEventListener('click', () => {
+        resetGame();
+    });
+    
+    // touch support for mobile (basic)
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        // simple jump on tap
+        keys.space = true;
+    });
+    canvas.addEventListener('touchend', (e) => {
+        e.preventDefault();
+        keys.space = false;
+    });
+    
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    
+    // start
+    resetGame();
+    
+    // game loop
+    function gameLoop() {
+        update();
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+    gameLoop();
+})();
+</script>
+</body>
+</html>
